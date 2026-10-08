@@ -70,6 +70,9 @@ TR = {
     "reset": ("Reset", "রিসেট"), "latest": ("Latest", "সর্বশেষ"),
     "s_latest": ("Latest reported price", "সর্বশেষ জানানো দাম"),
     "s_group": ("Group by", "গ্রুপ"), "s_detail": ("Details", "বিস্তারিত"),
+    "s_cheapest_r": ("Cheapest region", "সবচেয়ে সস্তা অঞ্চল"), "s_priciest_r": ("Priciest region", "সবচেয়ে দামি অঞ্চল"),
+    "s_median_per": ("median per {u}", "মধ্যমা, প্রতি {u}"), "s_single": ("single report", "একটি তথ্য"),
+    "s_by_upazila": ("Upazila", "উপজেলা"), "s_choose": ("— choose a product —", "— পণ্য বাছুন —"),
     "s_by_district": ("District", "জেলা"), "s_by_division": ("Division", "বিভাগ"),
     "empty_hint": ("Nothing here yet. Anonymous and new-market submissions wait for approval in Moderation; log in to publish directly. For sample data, restart the app with: python3 app.py --demo",
                    "এখানে এখনো কিছু নেই। নামহীন ও নতুন বাজারের জমা মডারেশনে অনুমোদনের অপেক্ষায় থাকে; সরাসরি প্রকাশ করতে লগ ইন করুন। নমুনা তথ্য পেতে অ্যাপটি এভাবে চালু করুন: python3 app.py --demo"),
@@ -77,8 +80,10 @@ TR = {
     "s_cheapest": ("Cheapest", "সবচেয়ে সস্তা"), "s_priciest": ("Priciest", "সবচেয়ে দামি"),
     "s_spread": ("Spread", "ব্যবধান"), "s_national": ("Overall median", "সামগ্রিক মধ্যমা"),
     "s_vs": ("vs cheapest", "সবচেয়ে সস্তার তুলনায়"), "s_per": ("per {u}", "প্রতি {u}"),
-    "s_note": ("Median unit price per region over the chosen dates, cheapest first. Regions with few prices are less reliable.",
-               "নির্বাচিত তারিখে প্রতি অঞ্চলের একক দামের মধ্যমা, সস্তা থেকে দামি ক্রমে। কম দামের তথ্য থাকা অঞ্চল কম নির্ভরযোগ্য।"),
+    "s_note": ("Cheapest, priciest and the bars compare each region's median unit price over the chosen dates, cheapest first. "
+               "The latest price and the Max column are single reports, so they can be above or below a median. Regions with few prices are less reliable.",
+               "সবচেয়ে সস্তা, সবচেয়ে দামি ও বারগুলো নির্বাচিত তারিখে প্রতি অঞ্চলের একক দামের মধ্যমা তুলনা করে, সস্তা থেকে দামি ক্রমে। "
+               "সর্বশেষ দাম ও সর্বোচ্চ কলাম একটি করে তথ্য, তাই মধ্যমার চেয়ে বেশি বা কম হতে পারে। কম দামের তথ্য থাকা অঞ্চল কম নির্ভরযোগ্য।"),
     # submit
     "sub_title": ("Submit a price", "দাম জানান"),
     "sub_sub": ("Enter the total you paid and how much you got. We work out the unit price.",

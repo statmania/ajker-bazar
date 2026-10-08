@@ -444,6 +444,18 @@ def sorts():
 LIST_LIMIT = 100
 
 
+def region_opts(c, cur):
+    """<option>s for the Region filter: all of Bangladesh, then each division (all of it) with its districts."""
+    regs = opt("", t("f_all_bd"), cur)
+    for dv in c.execute(f"SELECT * FROM regions WHERE type='division' ORDER BY {ocol()}").fetchall():
+        regs += f'<optgroup label="{H(lbl(dv["name_en"], dv["name_bn"]))}">' + \
+            opt(f"div:{dv['id']}", t("f_all_div", x=pname(dv["name_en"], dv["name_bn"])), cur)
+        for d in c.execute(f"SELECT * FROM regions WHERE parent_id=? ORDER BY {ocol()}", (dv["id"],)):
+            regs += opt(f"dist:{d['id']}", lbl(d["name_en"], d["name_bn"]), cur)
+        regs += "</optgroup>"
+    return regs
+
+
 def dashboard(q):
     c = db()
     g = lambda k, d="": q.get(k, [d])[0]
@@ -478,13 +490,7 @@ def dashboard(q):
 
     # ---- filter form
     cats = opt("", t("f_all_types"), cat) + "".join(opt(k, cat_label(k), cat) for k in CATEGORIES)
-    regs = opt("", t("f_all_bd"), region)
-    for dv in c.execute(f"SELECT * FROM regions WHERE type='division' ORDER BY {ocol()}").fetchall():
-        regs += f'<optgroup label="{H(lbl(dv["name_en"], dv["name_bn"]))}">' + \
-            opt(f"div:{dv['id']}", t("f_all_div", x=pname(dv["name_en"], dv["name_bn"])), region)
-        for d in c.execute(f"SELECT * FROM regions WHERE parent_id=? ORDER BY {ocol()}", (dv["id"],)):
-            regs += opt(f"dist:{d['id']}", lbl(d["name_en"], d["name_bn"]), region)
-        regs += "</optgroup>"
+    regs = region_opts(c, region)
     prods = opt("", t("f_all_products"), pid)
     for k in CATEGORIES:
         ps = c.execute(f"SELECT * FROM products WHERE category=? ORDER BY {ocol()}", (k,)).fetchall()
@@ -557,63 +563,107 @@ def dashboard(q):
 
 def search_page(q):
     c = db()
+    try:
+        return _search_page(c, q)
+    finally:
+        c.close()
+
+
+def _search_page(c, q):
     g = lambda k, d="": q.get(k, [d])[0].strip()
     today = date.today()
     d_from, d_to = day_param(g, "from", today - timedelta(days=29)), day_param(g, "to", today)
+    if d_from > d_to:
+        d_from, d_to = d_to, d_from
     term = g("q").replace("%", "").replace("_", "")[:60]
-    by = "division" if g("by") == "division" else "district"
+    cat = g("category") if g("category") in CATEGORIES else ""
+    region = g("region")
+    area_sql, area_args = "", []
+    if region.startswith("div:") and region[4:].isdigit():
+        area_sql, area_args = " AND dv.id=?", [int(region[4:])]
+    elif region.startswith("dist:") and region[5:].isdigit():
+        area_sql, area_args = " AND r.id=?", [int(region[5:])]
+    else:
+        region = ""
+    by = g("by") if g("by") in ("division", "district", "upazila") else ("upazila" if region.startswith("dist:") else "district")
     pid = int(g("product")) if g("product").isdigit() else 0
+    flt = {"category": cat, "region": region, "from": d_from, "to": d_to, "by": g("by")}
     here = "/search?" + qs({k: v[0] for k, v in q.items() if v and v[0]})
     head = hero(H(t("s_title")), t("s_sub"))
     sub_url = lambda: "/submit" + (f"?product={pid}" if pid else "")
-    reset = f'<a class=btn href="/search">{H(t("reset"))}</a>' if (term or g("product")) else ""
-    form = (f'<div class=card><form class=sbox action=/search><input name=q value="{H(term)}" placeholder="{H(t("s_placeholder"))}" '
-            f'autofocus autocomplete=off><button>{H(t("s_button"))}</button>{reset}</form>')
+
+    # a typed search term overrides a product picked earlier that doesn't match it
+    matches = []
+    if term:
+        like = f"%{term}%"
+        matches = c.execute(f"SELECT * FROM products WHERE (name_en LIKE ? OR name_bn LIKE ?){' AND category=?' if cat else ''} "
+                            f"ORDER BY category, {ocol()}", (like, like) + ((cat,) if cat else ())).fetchall()
+        if pid and pid not in [m["id"] for m in matches]:
+            pid = 0
+        if not pid and len(matches) == 1:
+            pid = matches[0]["id"]
+
+    # ---- filter form (always shown)
+    allp = c.execute(f"SELECT * FROM products ORDER BY category, {ocol()}").fetchall()
+    cats = opt("", t("f_all_types"), cat) + "".join(opt(k, cat_label(k), cat) for k in CATEGORIES)
+    prods = f'<option value="">{H(t("s_choose"))}</option>' + "".join(
+        f'<option value="{p["id"]}" data-cat="{p["category"]}"{" selected" if p["id"] == pid else ""}>{H(lbl(p["name_en"], p["name_bn"]))}</option>'
+        for p in allp)
+    bys = "".join(opt(v, t(k), by) for v, k in (("district", "s_by_district"), ("upazila", "s_by_upazila"), ("division", "s_by_division")))
+    reset = f'<a class=btn href="/search">{H(t("reset"))}</a>' if (term or g("product") or cat or region or g("from") or g("to") or g("by")) else ""
+    form = (f'<div class=card><form id=sform action=/search><div class=sbox><input name=q value="{H(term)}" placeholder="{H(t("s_placeholder"))}" '
+            f'autofocus autocomplete=off><button>{H(t("s_button"))}</button>{reset}</div>'
+            f'<div class=row style="margin-top:.6rem">'
+            f'<label>{H(t("f_type"))}<select name=category id=scat>{cats}</select></label>'
+            f'<label>{H(t("f_product"))}<select name=product id=sprod>{prods}</select></label>'
+            f'<label>{H(t("f_region"))}<select name=region>{region_opts(c, region)}</select></label>'
+            f'<label>{H(t("f_from"))}<input type=date name=from value="{d_from}"></label>'
+            f'<label>{H(t("f_to"))}<input type=date name=to value="{d_to}"></label>'
+            f'<label>{H(t("s_group"))}<select name=by>{bys}</select></label></div></form></div>'
+            '<script>const ct=document.getElementById("scat"),pr=document.getElementById("sprod");'
+            'const P=[...pr.options].map(o=>({v:o.value,t:o.text,c:o.dataset.cat||""}));'
+            'function fp(){const cur=pr.value;pr.innerHTML="";P.filter(x=>!x.v||!ct.value||x.c===ct.value).forEach(x=>{'
+            'const o=new Option(x.t,x.v);o.dataset.cat=x.c;pr.add(o)});if([...pr.options].some(o=>o.value===cur))pr.value=cur}'
+            'const sf=document.getElementById("sform");'
+            'ct.onchange=()=>{fp();sf.submit()};'
+            'pr.onchange=()=>{sf.elements.q.value="";sf.submit()};'   # a typed term would otherwise override the new pick
+            '["region","from","to","by"].forEach(n=>sf.elements[n].onchange=()=>sf.submit());fp();</script>')
 
     def chips(ps):
+        keep = {k: v for k, v in flt.items() if v}
         return '<div class=chips>' + "".join(
-            f'<a class=chip href="/search?{H(qs({"product": p["id"], "q": term}))}">{nm(p["name_en"], p["name_bn"])}'
+            f'<a class=chip href="/search?{H(qs({**keep, "product": p["id"], "q": term}))}">{nm(p["name_en"], p["name_bn"])}'
             f'<small>{H(cat_name(p["category"]))}</small></a>' for p in ps) + '</div>'
 
-    if not pid:
-        matches = []
-        if term:
-            like = f"%{term}%"
-            matches = c.execute(f"SELECT * FROM products WHERE name_en LIKE ? OR name_bn LIKE ? ORDER BY category, {ocol()}",
-                                (like, like)).fetchall()
-        if len(matches) == 1:
-            pid = matches[0]["id"]
-        else:
-            if term and matches:
-                form += f'<p>{H(t("s_found", n=dg(len(matches))))}</p>' + chips(matches)
-            else:
-                if term:
-                    form += f'<p>{H(t("s_none", q=term))}</p>'
-                form += f'<h3>{H(t("s_all"))}</h3>'
-                for k in CATEGORIES:
-                    ps = c.execute(f"SELECT * FROM products WHERE category=? ORDER BY {ocol()}", (k,)).fetchall()
-                    if ps:
-                        form += f'<p style="margin:1rem 0 0"><small>{H(cat_label(k))}</small></p>' + chips(ps)
-            c.close()
-            return page(t("nav_search"), form + "</div>", here, "search", head)
-
-    prod = c.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
+    # ---- no product chosen yet: let the user pick one
+    prod = next((p for p in allp if p["id"] == pid), None)
     if not prod:
-        c.close()
-        return page(t("nav_search"), form + "</div>", here, "search", head)
-    grp = "dv" if by == "division" else "r"
-    rows = c.execute(f"""SELECT {grp}.id gid, {grp}.name_en ge, {grp}.name_bn gb, s.price_per_base v, s.price_date d, s.id sid,
+        out = form
+        if term and matches:
+            out += f'<p>{H(t("s_found", n=dg(len(matches))))}</p>' + chips(matches)
+        else:
+            if term:
+                out += f'<p>{H(t("s_none", q=term))}</p>'
+            out += f'<h3>{H(t("s_all"))}</h3>'
+            for k in CATEGORIES:
+                if cat and k != cat:
+                    continue
+                ps = [p for p in allp if p["category"] == k]
+                if ps:
+                    out += f'<p style="margin:1rem 0 0"><small>{H(cat_label(k))}</small></p>' + chips(ps)
+        return page(t("nav_search"), out, here, "search", head)
+
+    # ---- comparison for the chosen product
+    grp = {"division": "dv", "district": "r", "upazila": "u"}[by]
+    rows = c.execute(f"""SELECT {grp}.id gid, {grp}.name_en ge, {grp}.name_bn gb, r.id did, s.price_per_base v, s.price_date d, s.id sid,
         r.name_en re, r.name_bn rb, COALESCE(m.name_en, s.custom_market) me, m.name_bn mb
-        FROM submissions s JOIN regions r ON r.id=s.district_id JOIN regions dv ON dv.id=r.parent_id
-        LEFT JOIN markets m ON m.id=s.market_id
-        WHERE s.status='verified' AND s.product_id=? AND s.price_date BETWEEN ? AND ?""", (pid, d_from, d_to)).fetchall()
-    c.close()
-    form += (f'<form class=row style="margin-top:1rem"><input type=hidden name=product value="{pid}"><input type=hidden name=q value="{H(term)}">'
-             f'<label>{H(t("s_group"))}<select name=by>{opt("district", t("s_by_district"), by)}{opt("division", t("s_by_division"), by)}</select></label>'
-             f'<label>{H(t("f_from"))}<input type=date name=from value="{d_from}"></label>'
-             f'<label>{H(t("f_to"))}<input type=date name=to value="{d_to}"></label>'
-             f'<label>&nbsp;<button>{H(t("f_show"))}</button></label></form></div>')
-    out = form + f'<h2>{nm(prod["name_en"], prod["name_bn"])} <small>{H(cat_name(prod["category"]))}</small></h2>'
+        FROM submissions s JOIN regions r ON r.id=s.district_id JOIN regions u ON u.id=s.region_id
+        JOIN regions dv ON dv.id=r.parent_id LEFT JOIN markets m ON m.id=s.market_id
+        WHERE s.status='verified' AND s.product_id=? AND s.price_date BETWEEN ? AND ?{area_sql}""",
+                    (pid, d_from, d_to, *area_args)).fetchall()
+    area = c.execute("SELECT name_en, name_bn FROM regions WHERE id=?", (int(region.split(":")[1]),)).fetchone() if region else None
+    scope = " · ".join(filter(None, [pname(*area) if area else t("f_all_bd"), f"{dg(d_from)} – {dg(d_to)}"]))
+    out = form + f'<h2>{nm(prod["name_en"], prod["name_bn"])} <small>{H(cat_name(prod["category"]))} · {H(scope)}</small></h2>'
     if not rows:
         return page(t("nav_search"), out + f'<p>{H(t("s_empty"))}</p><div class=msg>{H(t("empty_hint"))}</div>' + cta_btn(sub_url()), here, "search", head)
     groups = {}
@@ -621,26 +671,28 @@ def search_page(q):
         groups.setdefault((r["gid"], r["ge"], r["gb"]), []).append(r)
     newest = lambda rs: max(rs, key=lambda x: (x["d"], x["sid"]))
     stats = sorted(((k, min(x["v"] for x in rs), statistics.median([x["v"] for x in rs]), sum(x["v"] for x in rs) / len(rs),
-                     max(x["v"] for x in rs), len(rs), newest(rs)) for k, rs in groups.items()), key=lambda x: x[2])
+                     max(x["v"] for x in rs), len(rs), newest(rs), rs[0]) for k, rs in groups.items()), key=lambda x: x[2])
     lo, hi, last = stats[0], stats[-1], newest(rows)
     allmed = statistics.median([r["v"] for r in rows])
     ul = unit(prod["base_unit"])
     money = lambda x: dg(f"{x:.1f}" if x < 100 else f"{x:.0f}")
     tile = lambda cls, k, v, sub="": f'<div class="tile {cls}"><div class=k>{H(k)}</div><div class=v>{v}</div><small>{sub}</small></div>'
     spread = (hi[2] / lo[2] - 1) * 100 if len(stats) > 1 and lo[2] else 0
-    out += '<div class=tiles>' + tile("lo", t("s_cheapest"), money(lo[2]), f'{nm(lo[0][1], lo[0][2])} · {H(t("s_per", u=ul))}') \
-        + tile("hi", t("s_priciest"), money(hi[2]), f'{nm(hi[0][1], hi[0][2])} · {H(t("s_per", u=ul))}') \
+    gname = lambda k, r: nm(k[1], k[2]) + (f' <small>{nm(r["re"], r["rb"])}</small>' if by == "upazila" else "")
+    out += '<div class=tiles>' + tile("lo", t("s_cheapest_r"), money(lo[2]), f'{gname(lo[0], lo[7])} · {H(t("s_median_per", u=ul))}') \
+        + tile("hi", t("s_priciest_r"), money(hi[2]), f'{gname(hi[0], hi[7])} · {H(t("s_median_per", u=ul))}') \
         + tile("", t("s_spread"), dg(f"{spread:.0f}") + "%", H(t("s_vs"))) \
-        + tile("", t("s_national"), money(allmed), H(t("s_per", u=ul))) \
-        + tile("", t("s_latest"), money(last["v"]), f'{nm(last["me"], last["mb"])}, {nm(last["re"], last["rb"])} · {dg(last["d"])}') + '</div>'
+        + tile("", t("s_national"), money(allmed), H(t("s_median_per", u=ul))) \
+        + tile("", t("s_latest"), money(last["v"]), f'{H(t("s_single"))}: {nm(last["me"], last["mb"])}, {nm(last["re"], last["rb"])} · {dg(last["d"])}') + '</div>'
     out += cta_btn(sub_url()) + (f'<table><tr><th>#<th>{H(t("c_region"))}<th class=n>{H(t("c_median"))} <small>({H(t("bdt"))}/{H(ul)})</small><th style="min-width:140px">'
             f'<th class=n>{H(t("c_min"))}<th class=n>{H(t("c_avg"))}<th class=n>{H(t("c_max"))}<th class=n>{H(t("s_vs"))}<th class=n>{H(t("c_n"))}<th class=n>{H(t("latest"))}<th>')
-    for i, ((gid, ge, gb), mn, md, av, mx, n, lt) in enumerate(stats, 1):
+    for i, (key, mn, md, av, mx, n, lt, first) in enumerate(stats, 1):
         badge = (f'<span class="badge lo">{H(t("s_cheapest"))}</span>' if i == 1 and len(stats) > 1 else
                  f'<span class="badge hi">{H(t("s_priciest"))}</span>' if i == len(stats) and len(stats) > 1 else "")
         vs = f"+{(md / lo[2] - 1) * 100:.0f}%" if i > 1 and lo[2] else "-"
-        link = "/?" + qs({"product": pid, "region": f"{'div' if by == 'division' else 'dist'}:{gid}", "from": d_from, "to": d_to})
-        out += (f'<tr><td>{dg(i)}<td>{nm(ge, gb)}{badge}<td class=n><b>{money(md)}</b>'
+        target = f"div:{key[0]}" if by == "division" else f"dist:{key[0] if by == 'district' else first['did']}"
+        link = "/?" + qs({"product": pid, "region": target, "from": d_from, "to": d_to})
+        out += (f'<tr><td>{dg(i)}<td>{gname(key, first)}{badge}<td class=n><b>{money(md)}</b>'
                 f'<td><div class=bar><i style="width:{md / hi[2] * 100:.0f}%"></i></div>'
                 f'<td class=n>{money(mn)}<td class=n>{money(av)}<td class=n>{money(mx)}<td class=n>{dg(vs)}<td class=n>{dg(n)}'
                 f'<td class=n>{money(lt["v"])} <small>{dg(lt["d"])}</small>'
