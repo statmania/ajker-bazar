@@ -283,6 +283,8 @@ a{color:var(--cyan);text-decoration:none}a:hover{color:#7dd3fc}
 .nav-in{max-width:1200px;margin:0 auto;padding:.55rem 1.25rem;display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:.55rem;font-weight:800;font-size:1.2rem;color:var(--text)!important;margin-right:auto}
 .brand img{width:34px;height:34px;border-radius:9px;display:block}
+.brand .sm{color:var(--text);letter-spacing:.01em}.brand .sep{width:1px;height:1.3em;background:var(--edge)}
+@media(max-width:480px){.brand .sep{display:none}.brand{font-size:1.05rem;gap:.4rem}}
 .brand b{background:linear-gradient(90deg,var(--cyan),var(--purple));-webkit-background-clip:text;background-clip:text;color:transparent}
 .menu{display:flex;align-items:center;gap:.25rem;list-style:none;margin:0;padding:0}
 .menu a,.menu button.lk{color:var(--text);padding:.45rem .8rem;border-radius:.5rem;font:inherit;background:none;border:0;cursor:pointer}
@@ -392,15 +394,15 @@ def page(title, body, next_url="/", active="", head=""):
         items += f'<li><button class=lk type=button onclick="document.getElementById(\'login\').showModal()">{H(t("login"))}</button></li>'
     cats = "".join(f'<li><a href="/?category={k}">{H(pname(*CATEGORIES[k]))}</a></li>' for k in CATEGORIES)
     return f"""<!doctype html><html lang="{lang()}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{H(title)} - আজকের বাজার</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{H(title)} - {H(t("site_name"))}</title>
 <link rel="icon" href="/static/favicon.ico" sizes="32x32"><link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <style>{CSS}</style>
-<header class=nav><div class=nav-in><a class=brand href="/"><img src="/static/logo.svg" alt="Stat Mania" width=34 height=34><span><b>আজকের বাজার</b> Ajker Bazar</span></a>
+<header class=nav><div class=nav-in><a class=brand href="/"><img src="/static/logo.svg" alt="" width=34 height=34><span class=sm lang=en>Stat Mania</span><span class=sep></span><b>{H(t("site_name"))}</b></a>
 <input type=checkbox id=nt class=nt><label for=nt class=burger aria-label="{H(t("menu"))}">&#9776;</label>
 <ul class=menu>{items}</ul></div></header>
 {head or "<div style=height:4.5rem></div>"}<main><div class=wrap>{body}</div></main>
 <footer><div class=fg>
-<div><div class=logo>আজকের বাজার · Ajker Bazar</div><p>{H(t("footer_blurb"))}</p></div>
+<div><div class=logo>{H(t("site_name"))}</div><p>{H(t("footer_blurb"))}</p></div>
 <div><h4>{H(t("browse"))}</h4><ul><li><a href="/">{H(t("recent_prices_link"))}</a></li>{cats}</ul></div>
 <div><h4>{H(t("contribute"))}</h4><ul><li><a href="/search">{H(t("nav_search"))}</a></li><li><a href="/submit">{H(t("submit_a_price"))}</a></li><li><a href="/admin">{H(t("nav_admin"))}</a></li></ul></div></div>
 <div class=fb>&copy; {dg(date.today().year)} {H(t("copyright"))}</div></footer>
@@ -495,7 +497,7 @@ def dashboard(q):
     for k in CATEGORIES:
         ps = c.execute(f"SELECT * FROM products WHERE category=? ORDER BY {ocol()}", (k,)).fetchall()
         if ps:
-            prods += f'<optgroup label="{H(cat_label(k))}">' + "".join(opt(p["id"], lbl(p["name_en"], p["name_bn"]), pid) for p in ps) + "</optgroup>"
+            prods += f'<optgroup label="{H(cat_label(k))}">' + "".join(opt(p["id"], pname(p["name_en"], p["name_bn"]), pid) for p in ps) + "</optgroup>"
     n_today, n_dist = c.execute("""SELECT COUNT(*), COUNT(DISTINCT district_id) FROM submissions
         WHERE status='verified' AND price_date=?""", (today.isoformat(),)).fetchone()
     n_mk = c.execute("SELECT COUNT(*) FROM markets").fetchone()[0]
@@ -503,7 +505,7 @@ def dashboard(q):
     stat = lambda n, l: f'<div class=stat><div class=num>{dg(n)}</div><div class=lab>{H(l)}</div></div>'
     cta = (f'<div class=cta><a class="btn pri" href="/submit">{H(t("submit_a_price"))}</a>'
            f'<a class=btn href="/search">{H(t("compare_regions_cta"))}</a><a class=btn href="#prices">{H(t("browse_prices"))}</a></div>')
-    home = hero("আজকের বাজার", t("home_sub"), t("home_eyebrow"),
+    home = hero(H(t("site_name")), t("home_sub"), t("home_eyebrow"),
                 cta + f'<div class=stats>{stat(n_today, t("stat_today"))}{stat(n_dist, t("stat_districts"))}{stat(n_mk, t("stat_markets"))}</div>')
     out = f"""<div class=card id=prices><form class=row>
 <label>{H(t("f_type"))}<select name=category>{cats}</select></label>
@@ -530,7 +532,7 @@ def dashboard(q):
     for s_ in rows[:LIST_LIMIT]:
         paid = t("paid_for", p=dg(f"{s_['price']:g}"), q=dg(f"{s_['quantity']:g}"), u=unit(s_["unit"]))
         out += (f"<tr><td>{dg(s_['price_date'])}<td>{H(cat_name(s_['category']))}"
-                f"<td>{nm(s_['pe'], s_['pb'])}"
+                f"<td>{H(pname(s_['pe'], s_['pb']))}"
                 f"<td>{nm(s_['re'], s_['rb'])}<br><small>{H(pname(s_['ue'], s_['ub']))}</small>"
                 f"<td>{nm(s_['me'], s_['mb'])}<td class=n><b>{dg(format(s_['price_per_base'], '.1f'))}</b> <small>/{H(unit(s_['base_unit']))}</small>"
                 f"<td class=n><small>{H(paid)}</small>")
@@ -546,7 +548,7 @@ def dashboard(q):
     for (pe, pb, bu, re_, rb), rs in sorted(groups.items(), key=key):
         v = [x["price_per_base"] for x in rs]
         last = max(rs, key=lambda x: (x["price_date"], x["id"]))
-        out += (f"<tr><td>{nm(pe, pb)} <small>/{H(unit(bu))}</small><td>{nm(re_, rb)}"
+        out += (f"<tr><td>{H(pname(pe, pb))} <small>/{H(unit(bu))}</small><td>{nm(re_, rb)}"
                 f"<td class=n>{dg(f'{min(v):.0f}')}<td class=n>{dg(f'{statistics.median(v):.0f}')}<td class=n>{dg(f'{sum(v) / len(v):.0f}')}"
                 f"<td class=n>{dg(f'{max(v):.0f}')}<td class=n>{dg(len(v))}"
                 f"<td class=n>{dg(format(last['price_per_base'], '.1f'))} <small>{dg(last['price_date'])}</small>")
@@ -607,7 +609,7 @@ def _search_page(c, q):
     allp = c.execute(f"SELECT * FROM products ORDER BY category, {ocol()}").fetchall()
     cats = opt("", t("f_all_types"), cat) + "".join(opt(k, cat_label(k), cat) for k in CATEGORIES)
     prods = f'<option value="">{H(t("s_choose"))}</option>' + "".join(
-        f'<option value="{p["id"]}" data-cat="{p["category"]}"{" selected" if p["id"] == pid else ""}>{H(lbl(p["name_en"], p["name_bn"]))}</option>'
+        f'<option value="{p["id"]}" data-cat="{p["category"]}"{" selected" if p["id"] == pid else ""}>{H(pname(p["name_en"], p["name_bn"]))}</option>'
         for p in allp)
     bys = "".join(opt(v, t(k), by) for v, k in (("district", "s_by_district"), ("upazila", "s_by_upazila"), ("division", "s_by_division")))
     reset = f'<a class=btn href="/search">{H(t("reset"))}</a>' if (term or g("product") or cat or region or g("from") or g("to") or g("by")) else ""
@@ -632,7 +634,7 @@ def _search_page(c, q):
     def chips(ps):
         keep = {k: v for k, v in flt.items() if v}
         return '<div class=chips>' + "".join(
-            f'<a class=chip href="/search?{H(qs({**keep, "product": p["id"], "q": term}))}">{nm(p["name_en"], p["name_bn"])}'
+            f'<a class=chip href="/search?{H(qs({**keep, "product": p["id"], "q": term}))}">{H(pname(p["name_en"], p["name_bn"]))}'
             f'<small>{H(cat_name(p["category"]))}</small></a>' for p in ps) + '</div>'
 
     # ---- no product chosen yet: let the user pick one
@@ -663,7 +665,7 @@ def _search_page(c, q):
                     (pid, d_from, d_to, *area_args)).fetchall()
     area = c.execute("SELECT name_en, name_bn FROM regions WHERE id=?", (int(region.split(":")[1]),)).fetchone() if region else None
     scope = " · ".join(filter(None, [pname(*area) if area else t("f_all_bd"), f"{dg(d_from)} – {dg(d_to)}"]))
-    out = form + f'<h2>{nm(prod["name_en"], prod["name_bn"])} <small>{H(cat_name(prod["category"]))} · {H(scope)}</small></h2>'
+    out = form + f'<h2>{H(pname(prod["name_en"], prod["name_bn"]))} <small>{H(cat_name(prod["category"]))} · {H(scope)}</small></h2>'
     if not rows:
         return page(t("nav_search"), out + f'<p>{H(t("s_empty"))}</p><div class=msg>{H(t("empty_hint"))}</div>' + cta_btn(sub_url()), here, "search", head)
     groups = {}
@@ -729,7 +731,7 @@ def submit_page(msg=None, ok=True, form=None):
     sel = lambda k, v: " selected" if str(form.get(k, "")) == str(v) else ""
     cat_opts = f'<option value="">{H(t("f_all_types"))}</option>' + "".join(
         f'<option value="{k}"{sel("category", k)}>{H(cat_label(k))}</option>' for k in CATEGORIES)
-    po = "".join(f'<option value="{p["id"]}" data-cat="{p["category"]}" data-base="{p["base_unit"]}" data-def="{p["default_unit"]}"{sel("product", p["id"])}>{H(lbl(p["name_en"], p["name_bn"]))} ({H(unit(p["base_unit"]))})</option>' for p in prods)
+    po = "".join(f'<option value="{p["id"]}" data-cat="{p["category"]}" data-base="{p["base_unit"]}" data-def="{p["default_unit"]}"{sel("product", p["id"])}>{H(pname(p["name_en"], p["name_bn"]))} ({H(unit(p["base_unit"]))})</option>' for p in prods)
     uo = "".join(f'<option value="{u["unit"]}" data-base="{u["base_unit"]}"{sel("unit", u["unit"])}>{H(unit(u["unit"]))}</option>' for u in units)
     banner = f'<div class="msg{"" if ok else " err"}">{H(msg)}</div>' if msg else ""
     v = lambda k: H(form.get(k, ""))
@@ -798,7 +800,7 @@ def admin_page(msg=None):
                 f'<th class=n>{H(t("c_unit_price"))}<th>{H(t("a_why"))}<th>')
         for s in rows:
             add = f'<button class=sm name=do value=addmarket>{H(t("a_approve_add"))}</button> ' if not s["market_id"] else ""
-            out += (f"<tr><td>{nm(s['pe'], s['pb'])}<td>{mk(s)}, {H(pname(s['ue'], s['ub']))}<td class=n>{qty(s)}"
+            out += (f"<tr><td>{H(pname(s['pe'], s['pb']))}<td>{mk(s)}, {H(pname(s['ue'], s['ub']))}<td class=n>{qty(s)}"
                     f"<td class=n>{dg(format(s['price_per_base'], '.1f'))}<td class=flag>{H(reason_text(s['flag_reason']))}"
                     f"<td><form method=post action=/admin style='display:inline'>"
                     f"<input type=hidden name=id value={s['id']}>{add}<button class=sm name=do value=verified>{H(t('a_approve'))}</button> "
@@ -808,7 +810,7 @@ def admin_page(msg=None):
             f'<th class=n>{H(t("a_total_qty"))}<th class=n>{H(t("c_unit_price"))}<th>{H(t("a_by"))}<th>{H(t("a_status"))}')
     for s in recent:
         by = H(t("r_anon")) if s["anonymous"] else H(dg(s["submitter"]))
-        out += (f"<tr><td>{dg(s['price_date'])}<td>{nm(s['pe'], s['pb'])}<td>{mk(s)}<td class=n>{qty(s)}"
+        out += (f"<tr><td>{dg(s['price_date'])}<td>{H(pname(s['pe'], s['pb']))}<td>{mk(s)}<td class=n>{qty(s)}"
                 f"<td class=n>{dg(format(s['price_per_base'], '.1f'))}<td>{by}<td>{H(t('st_' + s['status']))}")
     return page(t("nav_admin"), out + "</table>", "/admin", "admin", hero(H(t("a_title")), t("a_sub")))
 

@@ -2,8 +2,10 @@
 
 t("key", n=3)      translated UI string, formatted with keyword args
 dg("12.5")         digits in Bangla numerals when the UI is Bangla
-nm(en, bn)         entity name as HTML: current language first, other language muted beside it
-lbl(en, bn)        the same as plain text, "primary / secondary" (for <option> labels)
+nm(en, bn)         entity name as escaped HTML, in the current language only
+lbl(en, bn)        the same as plain text (for <option> labels)
+Nothing is ever shown in both languages at once. If a name is missing in the current language
+(e.g. a market an admin added without a Bangla name) the other language is used as a fallback.
 """
 import threading
 from html import escape as H
@@ -19,6 +21,7 @@ def lang():
 # key: (English, Bangla)
 TR = {
     # navigation / chrome
+    "site_name": ("Ajker Bazar", "আজকের বাজার"),
     "nav_prices": ("Prices", "দাম"), "nav_search": ("Search", "খুঁজুন"),
     "nav_submit": ("Submit price", "দাম জানান"), "nav_admin": ("Moderation", "মডারেশন"),
     "login": ("Log in", "লগ ইন"), "logout": ("Log out", "লগ আউট"), "cancel": ("Cancel", "বাতিল"),
@@ -63,7 +66,7 @@ TR = {
     "s_title": ("Search prices", "দাম খুঁজুন"),
     "s_sub": ("Find a product and compare what it costs in different regions.",
               "একটি পণ্য খুঁজুন আর অঞ্চলভেদে এর দাম তুলনা করুন।"),
-    "s_placeholder": ("e.g. tomato or টমেটো", "যেমন: টমেটো বা tomato"), "s_button": ("Search", "খুঁজুন"),
+    "s_placeholder": ("e.g. tomato", "যেমন: টমেটো"), "s_button": ("Search", "খুঁজুন"),
     "s_found": ("{n} products found", "{n}টি পণ্য পাওয়া গেছে"),
     "s_none": ("No product matches “{q}”. Pick one from the list below.", "“{q}” নামে কোনো পণ্য নেই। নিচের তালিকা থেকে বেছে নিন।"),
     "s_all": ("All products", "সব পণ্য"),
@@ -155,26 +158,18 @@ def unit(u):
     return t("u_" + u)
 
 
-def _pair(en, bn):
+def pname(en, bn):
+    """A name in the current language, falling back to the other one when it is missing."""
     en, bn = (en or "").strip(), (bn or "").strip()
-    first, second = (bn, en) if lang() == "bn" else (en, bn)
-    if not first:
-        first, second = second, ""
-    return first, (second if second != first else "")
+    return (bn or en) if lang() == "bn" else (en or bn)
 
 
 def nm(en, bn):
-    a, b = _pair(en, bn)
-    return H(a) + (f' <span class=bn>{H(b)}</span>' if b else "")
-
-
-def pname(en, bn):
-    return _pair(en, bn)[0]
+    return H(pname(en, bn))
 
 
 def lbl(en, bn):
-    a, b = _pair(en, bn)
-    return f"{a} / {b}" if b else a
+    return pname(en, bn)
 
 
 def ocol(prefix=""):

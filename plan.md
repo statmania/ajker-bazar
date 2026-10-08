@@ -1,7 +1,7 @@
 ## New suggestions
 
-- Add statmania logo
-- Add latest price reports
+- Allow login by phone and save these profiles. 
+- 
 
 
 # Ajker Bazar (আজকের বাজার) — Daily Commodity Price Tracker
