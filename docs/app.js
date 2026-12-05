@@ -1,4 +1,4 @@
-// Ajker Bazar static front end. Routes live in the URL hash: #/, #/search, #/submit, #/admin
+// Ajker Bazar static front end. Routes live in the URL hash: #/, #/search, #/submit, #/me, #/admin
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import { TR } from "./i18n.js";
 
@@ -17,7 +17,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const byName = (a, b) => name(a).localeCompare(name(b), lang);
 
 // ---------------------------------------------------------------- data
-let db = null, user = null, admin = false, ref = null, seq = 0;
+let db = null, user = null, admin = false, myName = null, locality = null, bazars = [], ref = null, seq = 0;
 
 const check = ({ data, error }) => { if (error) throw error; return data; };
 
@@ -97,18 +97,30 @@ function reasonText(codes) {
   }).join("; ");
 }
 
+const maskedEmail = () => user.email[0] + "***@" + user.email.split("@")[1];
+const shownName = () => myName || maskedEmail();
+const contributor = (r) => r.contributor || t(r.anonymous ? "r_anon" : "contributor");
+
+const FACE = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg>';
+const photoUrl = () => {
+  const url = user.user_metadata?.avatar_url || "";
+  return url.startsWith("https://") ? url : "";
+};
+const avatar = () => photoUrl() ? `<img src="${esc(photoUrl())}" alt="" referrerpolicy="no-referrer">` : FACE;
+const accountMenu = (route) => `<details class=acct id=acct><summary aria-label="${esc(t("me_title"))}" title="${esc(shownName())}">${avatar()}</summary>
+<div class=drop><div class=who>${myName ? `<b>${esc(myName)}</b><br>` : ""}<small>${esc(user.email)}</small></div><a href="#/me"${route === "/me" ? " class=on" : ""}>${esc(t("me_title"))}</a>
+<button type=button id=logout>${esc(t("logout"))}</button></div></details>`;
+
 // ---------------------------------------------------------------- page frame
 function frame(route, head, body) {
   document.documentElement.lang = lang;
   const nav = [["/", "nav_prices"], ["/search", "nav_search"], ["/submit", "nav_submit"], ...(admin ? [["/admin", "nav_admin"]] : [])];
-  document.title = `${t(nav.find(([p]) => p === route)?.[1] || "nav_admin")} - ${t("site_name")}`;
-  const email = user?.email || "";
+  document.title = `${t(route === "/me" ? "me_title" : nav.find(([p]) => p === route)?.[1] || "nav_admin")} - ${t("site_name")}`;
   $("#app").innerHTML = `<header class=nav><div class=nav-in><a class=brand href="#/"><img src="static/logo.svg" alt="" width=34 height=34><span class=sm lang=en>Stat Mania</span><span class=sep></span><b>${esc(t("site_name"))}</b></a>
 <input type=checkbox id=nt class=nt><label for=nt class=burger aria-label="${esc(t("menu"))}">&#9776;</label>
 <ul class=menu>${nav.map(([p, k]) => `<li><a href="#${p}"${p === route ? " class=on" : ""}>${esc(t(k))}</a></li>`).join("")}
 <li><a class=lg id=langbtn href="#">${esc(t("other_lang"))}</a></li>
-${user ? `<li><span class=who>${esc(email[0])}***@${esc(email.split("@")[1])}</span></li><li><button class=lk id=logout>${esc(t("logout"))}</button></li>`
-    : `<li><button class=lk data-login>${esc(t("login_google"))}</button></li>`}</ul></div></header>
+${user ? "" : `<li><button class=lk data-login>${esc(t("login_google"))}</button></li>`}</ul>${user ? accountMenu(route) : ""}</div></header>
 ${head || "<div style=height:4.5rem></div>"}<main><div class=wrap>${body}</div></main>
 <footer><div class=fg><div><div class=logo>${esc(t("site_name"))}</div><p>${esc(t("footer_blurb"))}</p></div>
 <div><h4>${esc(t("browse"))}</h4><ul><li><a href="#/">${esc(t("recent_prices_link"))}</a></li>${CATS.map((k) => `<li><a href="${link("/", { category: k })}">${esc(t("cat_" + k))}</a></li>`).join("")}</ul></div>
@@ -122,7 +134,11 @@ ${head || "<div style=height:4.5rem></div>"}<main><div class=wrap>${body}</div><
     render();
   };
   document.querySelectorAll("[data-login]").forEach((b) => b.onclick = login);
-  if (user) $("#logout").onclick = () => db.auth.signOut();
+  if (user) {
+    $("#logout").onclick = () => db.auth.signOut();
+    const img = $("#acct img");
+    if (img) img.onerror = () => { img.parentElement.innerHTML = FACE; };
+  }
 }
 
 async function login() {
@@ -184,10 +200,10 @@ async function dashboard(q) {
     return `<th class="${cls}"><a href="${link("/", { category: cat, region, product: pid, from, to, sort: key, dir })}">${esc(t(label))}${arrow}</a>`;
   };
   out += `<h2>${esc(t("recent"))} <small>${esc(t("recent_count", { n: dg(rows.length), m: dg(Math.min(rows.length, LIST_LIMIT)) }))}</small></h2>${cta(pid)}
-<table><tr>${th("c_date", "date")}${th("c_type", "type")}${th("c_product", "product")}${th("c_region", "region")}<th>${esc(t("c_market"))}${th("c_unit_price", "price", "n")}<th class=n>${esc(t("c_paid"))}` +
+<table><tr>${th("c_date", "date")}${th("c_type", "type")}${th("c_product", "product")}${th("c_region", "region")}<th>${esc(t("c_market"))}${th("c_unit_price", "price", "n")}<th class=n>${esc(t("c_paid"))}<th>${esc(t("a_by"))}` +
     rows.slice(0, LIST_LIMIT).map((r) => `<tr><td>${dg(r.price_date)}<td>${esc(t("cat_" + r.p.category))}<td>${esc(name(r.p))}
 <td>${esc(name(r.dist))}<br><small>${esc(name(r.upz))}</small><td>${esc(r.market)}<td class=n><b>${dg(r.price_per_base.toFixed(1))}</b> <small>/${esc(unit(r.p.base_unit))}</small>
-<td class=n><small>${esc(t("paid_for", { p: dg(r.price), q: dg(r.quantity), u: unit(r.unit) }))}</small>`).join("") +
+<td class=n><small>${esc(t("paid_for", { p: dg(r.price), q: dg(r.quantity), u: unit(r.unit) }))}</small><td>${esc(contributor(r))}`).join("") +
     `</table>${cta(pid)}<small>${esc(t("unit_note"))}</small>`;
 
   const groups = [...group(rows, (r) => r.product_id + "|" + r.district_id).values()]
@@ -293,17 +309,104 @@ ${[...q.keys()].length ? `<a class=btn href="#/search">${esc(t("reset"))}</a>` :
   return { head, body: out, bind };
 }
 
+// ---------------------------------------------------------------- locality
+// The saved locality as form values: {division, district, upazila, market, custom_market}
+function homeFields() {
+  const out = {};
+  for (let r = ref.R.get(locality?.region_id); r; r = ref.R.get(r.parent_id)) out[r.type === "city" ? "upazila" : r.type] = String(r.id);
+  if (!out.upazila) return out;
+  const typed = locality.custom_market;
+  // a typed bazar may have been added to the list since it was saved
+  const listed = locality.market_id || ref.markets.find((m) => m.region_id === +out.upazila && m.name_en.toLowerCase() === typed.toLowerCase())?.id;
+  if (listed) out.market = String(listed);
+  else if (typed) Object.assign(out, { market: "", custom_market: typed });
+  return out;
+}
+
+function localityForm() {
+  return `<div class=card><h3 style="margin-top:0">${esc(t("loc_title"))}</h3><small>${esc(t("loc_hint"))}</small><form id=locform>
+<div class=row><label>${esc(t("f_division"))}<select name=division></select></label>
+<label>${esc(t("f_district"))}<select name=district></select></label>
+<label>${esc(t("f_upazila"))}<select name=upazila></select></label></div>
+<label>${esc(t("f_market"))}<select name=market></select></label>
+<label id=loc_cm>${esc(t("f_market_name"))}<input name=custom_market maxlength=80></label>
+<p><button>${esc(t("n_save"))}</button> <button type=button id=addbazar>${esc(t("b_add"))}</button></p></form>
+<h3>${esc(t("b_title"))}</h3><small>${esc(t("b_hint"))}</small>
+<div class=chips>${bazars.map((b) => `<span class="chip pick">${esc(bazarName(b))}<button type=button class=sm data-remove="${b.id}" aria-label="${esc(t("b_remove"))}" title="${esc(t("b_remove"))}">✕</button></span>`).join("") || `<small>${esc(t("b_none"))}</small>`}</div></div>`;
+}
+
+function bindLocality() {
+  const f = $("#locform"), el = f.elements, saved = homeFields();
+  const options = (list, keep) => opt("", "—", keep) + list.sort(byName).map((x) => opt(x.id, name(x), keep)).join("");
+  const kids = (id) => ref.regions.filter((r) => id && r.parent_id === +id);
+  const typedToggle = () => { $("#loc_cm").style.display = el.market.value === "other" ? "block" : "none"; };
+  const markets = (keep) => {
+    const up = +el.upazila.value;
+    el.market.innerHTML = options(ref.markets.filter((m) => m.region_id === up), keep) + (up ? opt("other", t("f_other_market"), keep) : "");
+    typedToggle();
+  };
+  const upazilas = (keep, mk) => { el.upazila.innerHTML = options(kids(el.district.value), keep); markets(mk); };
+  const districts = (keep, up, mk) => { el.district.innerHTML = options(kids(el.division.value), keep); upazilas(up, mk); };
+  el.division.innerHTML = options(ref.regions.filter((r) => r.type === "division"), saved.division);
+  districts(saved.district, saved.upazila, saved.market === "" ? "other" : saved.market);
+  el.custom_market.value = saved.custom_market || "";
+  el.division.onchange = () => districts();
+  el.district.onchange = () => upazilas();
+  el.upazila.onchange = () => markets();
+  el.market.onchange = typedToggle;
+  const changed = async (error, done) => {
+    notice = error ? msg(t(TR[error.message] ? error.message : "e_net"), true) : msg(t(done));
+    bazars = await loadBazars();
+    await render();
+    scrollTo(0, 0);
+  };
+  $("#addbazar").onclick = async () => {
+    const typed = el.market.value === "other";
+    const { error } = await db.rpc("add_bazar", {
+      p_upazila: +el.upazila.value || null, p_market: typed ? null : +el.market.value || null,
+      p_custom_market: typed ? el.custom_market.value : "",
+    });
+    await changed(error, "n_saved");
+  };
+  document.querySelectorAll("[data-remove]").forEach((x) => x.onclick = async () =>
+    changed((await db.rpc("remove_bazar", { p_id: +x.dataset.remove })).error, "n_saved"));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const region = +(el.upazila.value || el.district.value || el.division.value) || null;
+    const typed = el.market.value === "other";
+    const { error } = await db.rpc("set_locality", {
+      p_region: region, p_market: typed ? null : +el.market.value || null, p_custom_market: typed ? el.custom_market.value : "",
+    });
+    if (error) notice = msg(t("e_net"), true);
+    else {
+      locality = (await db.rpc("my_locality")).data || null;
+      draft = {};
+      notice = msg(t("n_saved"));
+    }
+    await render();
+    scrollTo(0, 0);
+  };
+}
+
+// ---------------------------------------------------------------- bazar shortlist
+const bazarName = (b) => {
+  const m = b.market_id ? name(ref.M.get(b.market_id)) : b.custom_market;
+  return `${m}, ${name(ref.R.get(b.upazila_id))}`;
+};
+const loadBazars = async () => (await db.rpc("my_bazars")).data || [];   // empty if the SQL isn't installed yet
+
 // ---------------------------------------------------------------- submit
 let draft = {}, notice = "";   // kept across re-renders (language switch, login state)
 
 async function submit(q) {
-  const d = { product: q.get("product") || "", date: today(), ...draft };
-  const who = user ? t("who_in", { p: esc(user.email[0] + "***@" + user.email.split("@")[1]) })
+  const d = { product: q.get("product") || "", date: today(), ...homeFields(), ...draft };
+  const who = user ? t(admin ? "who_admin" : "who_in", { p: esc(shownName()) })
     : `${t("who_anon")} <button type=button class=sm data-login>${esc(t("login_google"))}</button> ${esc(t("who_login"))}`;
   const body = `${notice}<div class=card><p style="margin-top:0"><small>${who}</small></p><form id=pform>
 <div class=row><label>${esc(t("f_type"))}<select name=category>${catOpts(d.category)}</select></label>
 <label>${esc(t("f_product"))}<select name=product required></select></label>
 <label>${esc(t("seen_on"))}<input type=date name=date value="${esc(d.date)}" min="${addDays(today(), -MAX_BACKDATE)}" max="${today()}" required></label></div>
+${bazars.length ? `<label>${esc(t("b_title"))}</label><div class=chips>${bazars.map((b, i) => `<button type=button class=sm data-bazar="${i}">${esc(bazarName(b))}</button>`).join("")}</div>` : ""}
 <div class=row><label>${esc(t("f_division"))}<select name=division></select></label>
 <label>${esc(t("f_district"))}<select name=district></select></label>
 <label>${esc(t("f_upazila"))}<select name=upazila required></select></label></div>
@@ -356,6 +459,13 @@ async function submit(q) {
     el.district.onchange = () => upazilas();
     el.upazila.onchange = () => markets();
     el.market.onchange = customToggle;
+    f.querySelectorAll("[data-bazar]").forEach((x) => x.onclick = () => {
+      const b = bazars[+x.dataset.bazar], up = ref.R.get(b.upazila_id), dist = ref.R.get(up.parent_id);
+      el.division.value = dist.parent_id;
+      districts(String(dist.id), String(up.id), String(b.market_id ?? ""));
+      el.custom_market.value = b.custom_market;
+      draft = Object.fromEntries(new FormData(f));
+    });
     f.oninput = f.onchange = () => { draft = Object.fromEntries(new FormData(f)); };
 
     f.onsubmit = async (e) => {
@@ -387,6 +497,38 @@ async function submit(q) {
     };
   };
   return { head: hero(t("sub_title"), t("sub_sub")), body, bind };
+}
+
+// ---------------------------------------------------------------- my account
+async function account() {
+  const head = hero(t("me_title"), t("me_sub"));
+  if (!user) return { head, body: `${msg(t("me_login"))}<p><button class=pri data-login>${esc(t("login_google"))}</button></p>` };
+  const rows = check(await db.rpc("my_submissions"));
+  const market = (r) => esc(r.market_id ? name(ref.M.get(r.market_id)) : r.custom_market);
+  let body = `${notice}<div class=card><p style="margin-top:0">${esc(t("me_email"))}: <b>${esc(user.email)}</b><br><small>${esc(t("me_email_hint"))}</small></p><form id=nameform>
+<label>${esc(t("n_label"))}<input name=name maxlength=30 value="${esc(myName)}" autocomplete=off></label>
+<small>${esc(t("n_hint"))}</small><p><button>${esc(t("n_save"))}</button></p></form></div>
+${localityForm()}<h2>${esc(t("me_history"))}</h2>`;
+  body += !rows.length ? `<p>${esc(t("me_none"))} <a href="#/submit">${esc(t("submit_one"))}</a></p>` :
+    "<table><tr>" + ["c_date", "c_product", "c_market", "a_total_qty", "c_unit_price", "a_status"].map((k) => `<th>${esc(t(k))}`).join("") +
+    rows.map((r) => {
+      const p = ref.P.get(r.product_id);
+      const why = r.status === "pending" || r.status === "flagged" ? `<br><small>${esc(reasonText(r.flag_reason))}</small>` : "";
+      return `<tr><td>${dg(r.price_date)}<td>${esc(name(p))}<td>${market(r)}<td>${dg(r.price)} / ${dg(r.quantity)} ${esc(unit(r.unit))}
+<td>${dg(r.price_per_base.toFixed(1))} <small>/${esc(unit(p.base_unit))}</small><td>${esc(t("st_" + r.status))}${why}`;
+    }).join("") + "</table>";
+
+  const bind = () => {
+    bindLocality();
+    $("#nameform").onsubmit = async (e) => {
+      e.preventDefault();
+      const { data, error } = await db.rpc("set_name", { p_name: e.target.elements.name.value });
+      if (error || !data.ok) notice = msg(t(data?.error || "e_net"), true);
+      else { myName = data.name; notice = msg(t("n_saved")); }
+      render();
+    };
+  };
+  return { head, body, bind };
 }
 
 // ---------------------------------------------------------------- moderation
@@ -423,7 +565,7 @@ async function moderation() {
 }
 
 // ---------------------------------------------------------------- router
-const ROUTES = { "/": dashboard, "/search": search, "/submit": submit, "/admin": moderation };
+const ROUTES = { "/": dashboard, "/search": search, "/submit": submit, "/me": account, "/admin": moderation };
 
 async function render() {
   const mine = ++seq;
@@ -443,12 +585,22 @@ async function render() {
   }
 }
 
+// close the account dropdown on an outside click, a choice inside it, or Escape
+const closeAccount = () => $("#acct")?.removeAttribute("open");
+document.addEventListener("click", (e) => { if (!e.target.closest("#acct") || e.target.closest(".drop a")) closeAccount(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAccount(); });
+
 addEventListener("hashchange", () => { notice = ""; scrollTo(0, 0); render(); });
 
 async function setUser(session) {
   user = session?.user || null;
   admin = false;
-  if (user) admin = (await db.rpc("is_admin")).data === true;
+  myName = null;
+  locality = null;
+  bazars = [];
+  draft = {};
+  if (user) [admin, myName, locality, bazars] = await Promise.all([
+    db.rpc("is_admin").then((r) => r.data === true), db.rpc("my_name").then((r) => r.data || null), db.rpc("my_locality").then((r) => r.data || null), loadBazars()]);
 }
 
 async function start() {

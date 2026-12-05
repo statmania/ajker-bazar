@@ -5,10 +5,12 @@ Crowdsourced daily commodity prices for Bangladesh. See [plan.md](plan.md) for t
 | Folder | What it is |
 |---|---|
 | `docs/` | **The site.** Static HTML/JS, served by GitHub Pages. Talks straight to Supabase |
-| `supabase/` | `schema.sql` (tables, access rules, validation) and `seed.sql` (regions, products, markets, units) |
+| `supabase/` | `schema.sql` (tables, access rules, validation) `seed.sql` (regions, products, markets, units), then numbered changes (`002_…`) |
 | `app.py` and friends | The old local Python prototype. Still runs, but is not used by the site |
 
-Login is **Google only**. Anyone can browse; anyone can submit, but anonymous submissions wait for a moderator. Logged-in submissions on listed markets go live unless flagged as outliers.
+Login is **Google only**. Anyone can browse; anyone can submit, but anonymous submissions wait for a moderator. Logged-in submissions on listed markets go live unless flagged as outliers. Moderators' own submissions always go live, and a market they type is added to the list.
+
+Contributors have an account page (their name in the menu) to set a public display name and see their submissions.
 
 All rules (unit conversion, one price per day, outlier flagging, who may moderate) are enforced inside Supabase, not in the page. The page only holds a public key, which is safe to publish.
 
@@ -17,7 +19,7 @@ All rules (unit conversion, one price per day, outlier flagging, who may moderat
 ### 1. Supabase
 
 1. Create a project at https://supabase.com.
-2. SQL Editor: run `supabase/schema.sql`, then `supabase/seed.sql`.
+2. SQL Editor: run `supabase/schema.sql`, then `supabase/seed.sql`, then `supabase/002_names_and_moderators.sql` `supabase/003_my_submissions.sql` `supabase/004_no_reserved_names.sql`. After step 4 below, run `supabase/005_reserved_names.sql`, then `supabase/006_locality.sql` and `supabase/007_bazar_shortlist.sql`.
 3. Project Settings → API: copy the **Project URL** and the **anon / publishable** key into `docs/config.js`. Never use the `service_role` or secret key there.
 
 ### 2. Google login
@@ -43,6 +45,12 @@ insert into public.admins values ('you@gmail.com');
 ```
 
 A **Moderation** link then appears in the menu.
+
+To reserve another name for yourself:
+
+```sql
+insert into public.reserved_names values (public.name_key('Some Name'), 'you@gmail.com');
+```
 
 ## Try it locally
 
