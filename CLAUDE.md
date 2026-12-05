@@ -11,3 +11,11 @@ The "Stat Mania" text next to the logo in the navbar is always English, in every
 # Language
 
 Never show text in both languages at once. Every label and every name (products, regions, markets, product types) appears only in the active locale. The only exception is the English "Stat Mania" text in the navbar.
+
+# MVP scope
+
+No SMS in the MVP. Contributors sign up and log in with Google (via Supabase Auth). SMS is a later-phase option.
+
+# Stack
+
+Static site in `docs/` on GitHub Pages, backed by Supabase (Postgres + Google auth). Validation and moderation rules live in `supabase/schema.sql`, not in the browser. The Python files at the root are the old local prototype.

@@ -1,7 +1,6 @@
 ## New suggestions
 
-- Allow login by phone and save these profiles. 
-- 
+
 
 
 # Ajker Bazar (আজকের বাজার) — Daily Commodity Price Tracker
@@ -49,11 +48,12 @@ submissions
   district_id, region_id (upazila),        -- always set, so district stats work for typed markets too
   price, unit, quantity,            -- raw: TOTAL price paid for this quantity, as entered
   price_per_base,                   -- unit price shown on the dashboard: price / quantity / factor
-  submitter (phone or anon:<ip hash>), anonymous, submitted_at, price_date, photo_url, note,
+  submitter (email or anon:<ip hash>), anonymous, submitted_at, price_date, photo_url, note,
   status (pending|verified|rejected|flagged), flag_reason, ip_hash
 
 users
-  id, phone (or email), role (contributor|trusted|moderator|admin),
+  email (canonical), created_at, last_login   -- role: contributor, or moderator via the ADMIN_EMAILS setting for now;
+  trusted/admin roles and trust_score arrive in Phase 2,
   trust_score, contributions_count, joined_at
 
 price_snapshots   (daily rollup, generated nightly)
@@ -77,7 +77,7 @@ price_snapshots   (daily rollup, generated nightly)
 |---|---|
 | **Viewer** (no account) | Browse dashboards, filter by region/market/product/date |
 | **Anonymous submitter** (no account) | Submit prices from the same form; every submission is held for review |
-| **Contributor** | Log in via popup (verified phone number); submissions on listed markets go live automatically unless flagged |
+| **Contributor** | Signs up and logs in with an emailed one-time link (no password, no SMS); submissions on listed markets go live automatically unless flagged |
 | **Trusted** | Submissions auto-approve; can flag others |
 | **Moderator** | Approve/reject, merge duplicates, ban users |
 | **Admin** | Manage regions, markets, products, units |
@@ -137,7 +137,7 @@ Fine for a 3-month pilot. Breaks down beyond roughly 1,000 submissions/day.
 - **Product search and regional comparison:** search by English or Bangla name, then compare the median unit price per district or division, cheapest first, with the gap to the cheapest
 - **Basic checks:** 1 submission per submitter/product/market/day; outlier flagging into an admin review queue
 - **Review queue** for flagged, anonymous and typed-market submissions, with an "approve and add market" action
-- Phone login for contributors (email as a fallback until an SMS gateway is set up)
+- **Email login for contributors, no SMS in the MVP:** enter an email, get a single-use link (20 minutes), open it and confirm. The account is created on first use, so the address is verified by construction. No passwords to store or reset. Gmail dots and `+tags` count as the same account
 
 **Ship this and nothing else.** Get 20 real users submitting for 2 weeks before building more.
 
@@ -173,8 +173,8 @@ Fine for a 3-month pilot. Breaks down beyond roughly 1,000 submissions/day.
 Price data is **easy to manipulate**, and real money rides on it (traders, hoarders, media narratives).
 
 **Mitigations**
-- Anonymous submission is allowed, but **only a verified phone number can publish without review**. Anonymous entries are always held in the queue. Their limit is keyed on a hash of the IP, which is weak (shared mobile networks, easy to rotate), so keep the anonymous volume low enough for a human to review.
-- Verified phone numbers via a local SMS gateway (SSL Wireless, Bulk SMS BD).
+- Anonymous submission is allowed, but **only a logged-in contributor (verified email) can publish without review**. Anonymous entries are always held in the queue. Their limit is keyed on a hash of the IP, which is weak (shared mobile networks, easy to rotate), so keep the anonymous volume low enough for a human to review.
+- Verified email addresses via one-time links. Email is cheap to create, so it deters casual abuse but not a determined person with many addresses. Mitigations built: one account per mailbox (Gmail aliases merged), link requests rate-limited per address and per IP, outlier flagging. Recommended next: hold each new account's first few submissions for review. SMS verification (SSL Wireless, Bulk SMS BD) is a Phase 3 option, alongside SMS/USSD submission.
 - Rate limit: 1 submission per submitter per product per market per day.
 - Optional photo of the price board or receipt; it raises the trust score.
 - Show contributor reputation on each submission (subject to the privacy decision in §7).
@@ -225,7 +225,7 @@ Many users will be on 3G. Keep pages under 100 KB and use no heavy JS frameworks
 - Domain name
 - Hosting (Netlify/Vercel free tier is fine)
 - Database (Supabase free tier: 500 MB, plenty for MVP)
-- SMS gateway account (needed for phone verification before any public launch)
+- An outgoing-email account for login links (any SMTP service: Brevo, Mailgun, Amazon SES, or a Google Workspace app password). An SMS gateway is only needed later, for Phase 3 SMS/USSD submission
 - Image storage (Supabase Storage or Cloudflare R2)
 
 **Data to prepare before day 1**
@@ -235,7 +235,7 @@ Many users will be on 3G. Keep pages under 100 KB and use no heavy JS frameworks
 - Unit conversion table
 
 **Legal / policy**
-- Privacy policy (you're collecting phone numbers)
+- Privacy policy (you're collecting email addresses)
 - Terms of service (what happens to false submissions)
 - **Decision needed:** show contributor names publicly, or only a pseudonymous ID and trust level?
 
@@ -280,7 +280,7 @@ Needs only Python 3.8+ (`app.py` plus `geo_data.py`). The submit page ships the 
 | `/submit` | Product type (filters the product list), date seen, cascading Division → District → Upazila → Market dropdowns with a type-it-in fallback; total price + quantity + unit; works logged in or anonymous |
 | `/admin` | Review queue (flagged, anonymous, typed-market) with Approve / Reject / "Approve + add market", plus latest submissions. No auth locally |
 
-The **বাংলা / English** button in the header switches language (default Bangla). The **Log in** link opens a popup. Any 10–14 digit number works; no SMS is sent.
+The **বাংলা / English** button in the header switches language (default Bangla). The **Log in** link opens a popup that asks for an email. Without SMTP settings the login link is printed in the server console, and with `--dev` it is also shown on the page, so you can test without any mail setup. Contributor emails are masked (`r***@gmail.com`) wherever they are displayed. Moderation (`/admin`) is limited to the emails in `ADMIN_EMAILS`.
 
 Translations live in `i18n.py` (one table of English/Bangla pairs), so adding or correcting wording is a single-file edit. Moderation reasons are stored as language-neutral codes and rendered in each viewer's language.
 
@@ -289,8 +289,22 @@ Things worth trying:
 - Submit anonymously. It should be held in `/admin`, not shown on the dashboard. Log in and submit again. It should go live.
 - Choose "Other (type the name)" for a market. It should be held, and "Approve + add market" should add it to the list.
 - Submit 70 BDT/kg for one Dhaka market, then 300 BDT/kg for another (logged in). The second should be flagged.
-- Submit the same product and market twice from one phone. The second should be rejected.
+- Submit the same product and market twice from one account. The second should be rejected.
 - Pick "hali" for a kg-based product. It should be refused.
 - Submit eggs by the dozen and check that the dashboard shows per-piece prices.
 
-**Deliberately missing from the prototype:** real authentication, SMS, photos, trust scores, the 2σ history rule, nightly snapshots, and the Bengali UI toggle. It seeds the full region tree (8 divisions, 64 districts, 499 upazilas, 5 city areas) but only 15 markets and 12 products. Those are Phase 1–2 work, and the seed lists are placeholders for the real data in §7.
+**Deliberately missing from the prototype:** SMS, photos, trust scores, the 2σ history rule, nightly snapshots, password login and account recovery beyond requesting a new link. It seeds the full region tree (8 divisions, 64 districts, 499 upazilas, 5 city areas) but only 15 markets and 24 products. Those are Phase 1–2 work, and the seed lists are placeholders for the real data in §7.
+
+### Deploying the prototype as an MVP
+
+The prototype is one Python process plus a SQLite file, so a small VPS behind a TLS proxy is enough for a pilot.
+
+| Setting | Purpose |
+|---|---|
+| `BASE_URL` | Public address, e.g. `https://bazar.example.org`. Used in login links; `https` also turns on the cookie `Secure` flag |
+| `ADMIN_EMAILS` | Comma-separated moderator emails. Without it `/admin` is closed (open only with `--dev`) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURITY` | Outgoing mail for login links (`starttls` default, `ssl`, or `none`) |
+| `TRUST_PROXY=1` | Read the client IP from the proxy's `X-Forwarded-For`, so rate limits work per visitor. Set it only behind a proxy you control |
+
+Run it without `--dev` and without `--demo`, keep `ajker_bazar.db` on persistent disk and back it up, and terminate HTTPS in the proxy (Caddy does this automatically). Never use `--dev` on a public server: it displays login links on the page.
+

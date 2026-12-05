@@ -7,8 +7,11 @@ Zero dependencies (Python 3.8+ stdlib only). Run:
     python3 app.py --demo     # also seed ~2 weeks of fake submissions
     python3 app.py --reset    # delete the local DB and start fresh
 
-Pages: /  (dashboard)   /submit  (form)   /admin  (moderation queue)
-No login locally: the "phone" field stands in for a verified contributor.
+Pages: /  (prices)   /search  (compare)   /submit  (form)   /admin  (moderation queue)
+
+Login is by emailed one-time link (see auth.py). Without SMTP settings the link is printed in this console;
+with --dev it is also shown on the page, and /admin is open to everyone unless ADMIN_EMAILS is set.
+Environment: ADMIN_EMAILS, BASE_URL, TRUST_PROXY=1, SMTP_HOST/PORT/USER/PASS/FROM/SECURITY (see auth.py).
 """
 import argparse
 import hashlib
@@ -23,11 +26,15 @@ from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
+import auth
 from geo_data import GEO_DATA
 from i18n import CTX, DEFAULT_LANG, dg, lang, lbl, nm, ocol, pname, t, unit
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ajker_bazar.db")
 OUTLIER_PCT = 0.40       # flag if >40% off the district median
+SETTINGS = {"dev": False, "base_url": os.environ.get("BASE_URL", "").rstrip("/") or "http://127.0.0.1:8000"}
+ADMIN_EMAILS = {e for e in (auth.canon_email(x) for x in os.environ.get("ADMIN_EMAILS", "").split(",")) if e}
+TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"   # only behind a proxy you control: it supplies X-Forwarded-For
 MAX_BACKDATE = 7         # days back a price may be reported for
 MIN_SAMPLES = 3          # need this many same-day/district samples to judge outliers
 H = html.escape
@@ -92,7 +99,7 @@ MARKETS = [
     ("Sylhet", "Sylhet Sadar", "Amborkhana Bazar", "আম্বরখানা বাজার", "kacha"),
 ]
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE regions(id INTEGER PRIMARY KEY, name_en TEXT, name_bn TEXT,
     parent_id INTEGER REFERENCES regions(id), type TEXT);
@@ -111,7 +118,7 @@ CREATE TABLE submissions(
     submitter TEXT, anonymous INTEGER, note TEXT, submitted_at TEXT, price_date TEXT,
     status TEXT, flag_reason TEXT,
     UNIQUE(submitter, product_id, market_id, custom_market, price_date));
-"""
+""" + auth.AUTH_SCHEMA
 
 
 def db():
@@ -122,9 +129,16 @@ def db():
 
 def init_db():
     if os.path.exists(DB_PATH):
-        v = db().execute("PRAGMA user_version").fetchone()[0]
+        c = db()
+        v = c.execute("PRAGMA user_version").fetchone()[0]
+        if v == 4:                       # v4 -> v5 only adds the login tables; nothing is lost
+            c.executescript(auth.AUTH_SCHEMA)
+            c.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+            c.commit()
+            v = SCHEMA_VERSION
+        c.close()
         if v != SCHEMA_VERSION:
-            sys.exit("Local DB is from an older version. Run: python3 app.py --reset")
+            sys.exit("Local DB is from an older version. Back it up, then run: python3 app.py --reset")
         return
     c = db()
     c.executescript(SCHEMA)
@@ -187,8 +201,8 @@ def district_median(c, product_id, district_id, day):
     return (statistics.median(vals), len(vals)) if vals else (None, 0)
 
 
-def add_submission(form, phone, ip):
-    """phone = logged-in contributor or None (anonymous). Returns (ok, message) in the current UI language."""
+def add_submission(form, email, ip):
+    """email = logged-in contributor or None (anonymous). Returns (ok, message) in the current UI language."""
     c = db()
     try:
         try:
@@ -225,10 +239,10 @@ def add_submission(form, phone, ip):
             return False, t("e_date_rng", n=dg(MAX_BACKDATE))
         day = picked.isoformat()
         ppb = price / qty / conv["factor"]
-        submitter = phone or "anon:" + ip
+        submitter = email or "anon:" + ip
         # Verified contributor + listed market -> automatic checks. Anything else waits for a human.
         # Reasons are stored as language-neutral codes and rendered per viewer (see reason_text).
-        reasons = (["anon"] if not phone else []) + (["newmkt"] if not market_id else [])
+        reasons = (["anon"] if not email else []) + (["newmkt"] if not market_id else [])
         status = "pending" if reasons else "verified"
         med, n = district_median(c, product_id, upz["parent_id"], day)
         if n >= MIN_SAMPLES and abs(ppb - med) / med > OUTLIER_PCT:
@@ -240,7 +254,7 @@ def add_submission(form, phone, ip):
                 quantity,price_per_base,submitter,anonymous,note,submitted_at,price_date,status,flag_reason)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (product_id, market_id, custom, upz["parent_id"], upazila_id, price, u, qty, ppb, submitter,
-                       0 if phone else 1, form.get("note", "")[:200],
+                       0 if email else 1, form.get("note", "")[:200],
                        datetime.now().isoformat(timespec="seconds"), day, status, reason))
         except sqlite3.IntegrityError:
             return False, t("e_dup")
@@ -307,13 +321,13 @@ a{color:var(--cyan);text-decoration:none}a:hover{color:#7dd3fc}
 .mini .title{font-size:clamp(1.8rem,5vw,2.8rem)}
 .sub{max-width:640px;margin:0 auto 1.6rem;color:#aab4d0}
 .cta{display:flex;justify-content:center;gap:1rem;flex-wrap:wrap}
-.btn,button.btn,main button{display:inline-flex;align-items:center;gap:.5rem;padding:.6rem 1.4rem;border-radius:999px;font:600 .95rem inherit;
+.btn,button.btn,main button,dialog button{display:inline-flex;align-items:center;gap:.5rem;padding:.6rem 1.4rem;border-radius:999px;font:600 .95rem inherit;
  cursor:pointer;border:1px solid rgba(232,236,247,.25);background:rgba(255,255,255,.03);color:var(--text)!important;transition:.2s}
-.btn:hover,main button:hover{transform:translateY(-2px);border-color:var(--purple);box-shadow:0 0 25px rgba(168,85,247,.35)}
-.btn.pri,main button.pri,main form>p>button:only-child,main form button:not([type=button]):not(.lk):not(.sm){color:#04101c!important;border:0;
+.btn:hover,main button:hover,dialog button:hover{transform:translateY(-2px);border-color:var(--purple);box-shadow:0 0 25px rgba(168,85,247,.35)}
+.btn.pri,main button.pri,main form>p>button:only-child,main form button:not([type=button]):not(.lk):not(.sm),dialog form button:not([type=button]):not(.sm){color:#04101c!important;border:0;
  background:linear-gradient(90deg,var(--cyan),#38bdf8);box-shadow:0 0 25px rgba(0,229,255,.4)}
-.btn.pri:hover,main form button:not([type=button]):not(.lk):not(.sm):hover{box-shadow:0 0 40px rgba(0,229,255,.65);border:0}
-main button.sm{padding:.25rem .8rem;font-size:.85rem}
+.btn.pri:hover,main form button:not([type=button]):not(.lk):not(.sm):hover,dialog form button:not([type=button]):not(.sm):hover{box-shadow:0 0 40px rgba(0,229,255,.65);border:0}
+main button.sm,dialog button.sm{padding:.25rem .8rem;font-size:.85rem}
 .stats{display:flex;justify-content:center;gap:clamp(1.5rem,5vw,4rem);flex-wrap:wrap;padding:2rem 1.25rem 0}
 .stat{text-align:center}.stat .num{font-size:2rem;font-weight:800;color:#fff;text-shadow:0 0 20px rgba(0,229,255,.4)}
 .stat .lab{font-size:.75rem;letter-spacing:.15em;text-transform:uppercase;color:#7f8bab}
@@ -383,12 +397,12 @@ def cta_btn(href="/submit"):
 
 
 def page(title, body, next_url="/", active="", head=""):
-    who = getattr(CTX, "phone", None)
+    who = getattr(CTX, "email", None)
     items = "".join(f'<li><a href="{u}"{" class=on" if k == active else ""}>{H(t(key))}</a></li>' for u, key, k in NAV)
     other = "en" if lang() == "bn" else "bn"
     items += f'<li><a class=lg href="/lang?l={other}&amp;next={H(quote(next_url, safe=""))}">{H(t("other_lang"))}</a></li>'
     if who:
-        items += (f'<li><span class=who>{H(dg(who))}</span></li><li><form method=post action=/logout>'
+        items += (f'<li><span class=who>{H(auth.mask_email(who))}</span></li><li><form method=post action=/logout>'
                   f'<input type=hidden name=next value="{H(next_url)}"><button class=lk>{H(t("logout"))}</button></form></li>')
     else:
         items += f'<li><button class=lk type=button onclick="document.getElementById(\'login\').showModal()">{H(t("login"))}</button></li>'
@@ -407,10 +421,10 @@ def page(title, body, next_url="/", active="", head=""):
 <div><h4>{H(t("contribute"))}</h4><ul><li><a href="/search">{H(t("nav_search"))}</a></li><li><a href="/submit">{H(t("submit_a_price"))}</a></li><li><a href="/admin">{H(t("nav_admin"))}</a></li></ul></div></div>
 <div class=fb>&copy; {dg(date.today().year)} {H(t("copyright"))}</div></footer>
 <dialog id=login><form method=post action=/login>
-<input type=hidden name=next value="{H(next_url)}"><h3 style="margin-top:0">{H(t("login"))}</h3>
-<label>{H(t("login_phone"))}<input name=phone inputmode=numeric required placeholder="01XXXXXXXXX"></label>
-<small>{H(t("login_note"))}</small>
-<p><button>{H(t("login"))}</button> <button class=sm type=button onclick="this.closest('dialog').close()">{H(t("cancel"))}</button></p>
+<input type=hidden name=next value="{H(next_url)}"><h3 style="margin-top:0">{H(t("login_title"))}</h3>
+<label>{H(t("login_email"))}<input name=email type=email required autocomplete=email placeholder="name@example.com"></label>
+<small>{H(t("login_hint"))}</small>
+<p><button>{H(t("login_send"))}</button> <button class=sm type=button onclick="this.closest('dialog').close()">{H(t("cancel"))}</button></p>
 </form></dialog></html>"""
 
 
@@ -735,8 +749,8 @@ def submit_page(msg=None, ok=True, form=None):
     uo = "".join(f'<option value="{u["unit"]}" data-base="{u["base_unit"]}"{sel("unit", u["unit"])}>{H(unit(u["unit"]))}</option>' for u in units)
     banner = f'<div class="msg{"" if ok else " err"}">{H(msg)}</div>' if msg else ""
     v = lambda k: H(form.get(k, ""))
-    phone = getattr(CTX, "phone", None)
-    who = (t("who_in", p=H(dg(phone))) if phone else
+    email = getattr(CTX, "email", None)
+    who = (t("who_in", p=H(auth.mask_email(email))) if email else
            t("who_anon") + f" <a href='#' onclick=\"document.getElementById('login').showModal();return false\">{H(t('login'))}</a> {H(t('who_login'))}")
     pre = json.dumps({k: form.get(k, "") for k in ("division", "district", "upazila", "market")})
     other = json.dumps(t("f_other_market"), ensure_ascii=False)
@@ -809,7 +823,7 @@ def admin_page(msg=None):
     out += (f'<h2>{H(t("a_latest"))}</h2><table><tr><th>{H(t("c_date"))}<th>{H(t("c_product"))}<th>{H(t("c_market"))}'
             f'<th class=n>{H(t("a_total_qty"))}<th class=n>{H(t("c_unit_price"))}<th>{H(t("a_by"))}<th>{H(t("a_status"))}')
     for s in recent:
-        by = H(t("r_anon")) if s["anonymous"] else H(dg(s["submitter"]))
+        by = H(t("r_anon")) if s["anonymous"] else H(auth.mask_email(s["submitter"]))
         out += (f"<tr><td>{dg(s['price_date'])}<td>{H(pname(s['pe'], s['pb']))}<td>{mk(s)}<td class=n>{qty(s)}"
                 f"<td class=n>{dg(format(s['price_per_base'], '.1f'))}<td>{by}<td>{H(t('st_' + s['status']))}")
     return page(t("nav_admin"), out + "</table>", "/admin", "admin", hero(H(t("a_title")), t("a_sub")))
@@ -881,16 +895,41 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(*h)
         self.end_headers()
 
+    def client_ip(self):
+        if TRUST_PROXY and self.headers.get("X-Forwarded-For"):
+            return self.headers["X-Forwarded-For"].split(",")[-1].strip()    # the entry our own proxy appended
+        return self.client_address[0]
+
     def load_user(self):
         # cookie names are prefixed: cookies are shared across ports on 127.0.0.1, so other local apps
         # (or an older run of this one) must not be able to change the language or log-in state
-        CTX.phone, CTX.lang = None, DEFAULT_LANG
+        CTX.email, CTX.lang, session = None, DEFAULT_LANG, ""
         for part in self.headers.get("Cookie", "").split(";"):
             k, _, v = part.strip().partition("=")
-            if k == "ab_phone" and v.isdigit() and 10 <= len(v) <= 14:
-                CTX.phone = v
+            if k == "ab_session":
+                session = v
             elif k == "ab_lang" and v in ("bn", "en"):
                 CTX.lang = v
+        self.session = session
+        if session:
+            c = db()
+            try:
+                CTX.email = auth.session_email(c, session)
+            finally:
+                c.close()
+
+    def cookie(self, name, value, max_age=None, http_only=True):
+        flags = "Path=/; SameSite=Lax" + ("; HttpOnly" if http_only else "") + \
+            (f"; Max-Age={max_age}" if max_age is not None else "") + ("; Secure" if SETTINGS["base_url"].startswith("https://") else "")
+        return ("Set-Cookie", f"{name}={value}; {flags}")
+
+    def admin_allowed(self):
+        """Moderators are the emails in ADMIN_EMAILS. With none configured, only --dev opens /admin."""
+        return (CTX.email in ADMIN_EMAILS) if ADMIN_EMAILS else SETTINGS["dev"]
+
+    def denied(self):
+        msg = t("a_denied") if ADMIN_EMAILS else t("a_not_set")
+        self.send(page(t("a_denied_title"), f'<div class="msg err">{H(msg)}</div>', "/admin", "admin", hero(H(t("a_denied_title")), "")), 403)
 
     def do_GET(self):
         self.load_user()
@@ -904,35 +943,87 @@ class Handler(BaseHTTPRequestHandler):
             pre = q.get("product", [""])[0]
             self.send(submit_page(form={"product": pre} if pre.isdigit() else None))
         elif u.path == "/admin":
-            self.send(admin_page())
+            self.send(admin_page()) if self.admin_allowed() else self.denied()
+        elif u.path == "/auth":
+            self.auth_confirm(q.get("token", [""])[0])
         elif u.path.startswith("/static/") or u.path == "/favicon.ico":
             self.send_static(os.path.basename(u.path))
         elif u.path == "/lang":
             new = q.get("l", [DEFAULT_LANG])[0]
             new = new if new in ("bn", "en") else DEFAULT_LANG
-            self.redirect(q.get("next", ["/"])[0], [("Set-Cookie", f"ab_lang={new}; Path=/; Max-Age=31536000; SameSite=Lax")])
+            self.redirect(q.get("next", ["/"])[0], [self.cookie("ab_lang", new, 31536000, http_only=False)])
         else:
             self.send(not_found(), 404)
 
+    # ---- email login: request a link -> open it (GET shows a button) -> confirm (POST) -> session
+    def auth_confirm(self, token):
+        c = db()
+        try:
+            found = auth.peek_link(c, token)
+        finally:
+            c.close()
+        if not found:
+            return self.send(page(t("auth_title"), f'<div class="msg err">{H(t("auth_bad"))}</div>', "/", "", hero(H(t("auth_title")), "")), 400)
+        body = (f'<div class=card><p>{t("auth_body", e=H(auth.mask_email(found[0])))}</p><form method=post action=/auth>'
+                f'<input type=hidden name=token value="{H(token)}"><button>{H(t("login"))}</button></form></div>')
+        self.send(page(t("auth_title"), body, "/", "", hero(H(t("auth_title")), "")))
+
+    def start_login(self, form):
+        nxt = form.get("next", "/")
+        nxt = nxt if nxt.startswith("/") and not nxt.startswith("//") else "/"
+        typed = auth.clean_email(form.get("email"))
+        c = db()
+        try:
+            status, token = auth.create_link(c, typed, nxt, hashlib.sha256(self.client_ip().encode()).hexdigest()[:12])
+        finally:
+            c.close()
+        if status != "ok":
+            key, code = ("login_bad", 400) if status == "invalid" else ("login_limit", 429)
+            return self.send(page(t("login"), f'<div class="msg err">{H(t(key))}</div>', "/", "", hero(H(t("login_title")), "")), code)
+        link = f'{SETTINGS["base_url"]}/auth?token={token}'
+        how = auth.deliver(typed, t("mail_subject"), t("mail_body", m=dg(auth.TOKEN_MINUTES), link=link))
+        body = f'<div class=card><p>{H(t("chk_body", e=typed, m=dg(auth.TOKEN_MINUTES)))}</p>'
+        if how == "console":
+            body += f'<p class=flag>{H(t("chk_console"))}</p>'
+            if SETTINGS["dev"]:                     # never on a real server: anyone could read other people's links
+                body += f'<p><small>{H(t("chk_dev"))}</small><br><a href="{H(link)}">{H(link)}</a></p>'
+        self.send(page(t("chk_title"), body + "</div>", "/", "", hero(H(t("chk_title")), "")))
+
+    def finish_login(self, form):
+        c = db()
+        try:
+            used = auth.use_link(c, form.get("token", ""))
+            if not used:
+                return self.send(page(t("auth_title"), f'<div class="msg err">{H(t("auth_bad"))}</div>', "/", "", hero(H(t("auth_title")), "")), 400)
+            session = auth.start_session(c, used[0])
+        finally:
+            c.close()
+        self.redirect(used[1] or "/", [self.cookie("ab_session", session, auth.SESSION_DAYS * 86400)])
+
     def do_POST(self):
         self.load_user()
-        n = int(self.headers.get("Content-Length", 0))
-        form = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode()).items()}
+        try:
+            n = min(int(self.headers.get("Content-Length", 0)), 100_000)
+        except ValueError:
+            n = 0
+        form = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode(errors="replace")).items()}
         if self.path == "/login":
-            ph = form.get("phone", "").strip()
-            ph = ph.translate(str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789"))   # accept Bangla digits
-            if ph.isdigit() and 10 <= len(ph) <= 14:
-                self.redirect(form.get("next", "/"), [("Set-Cookie", f"ab_phone={ph}; Path=/; SameSite=Lax")])
-            else:
-                self.send(page(t("login"), f"<div class='msg err'>{H(t('login_bad'))}</div>", "/", "", hero(H(t("login")), "")), 400)
+            self.start_login(form)
+        elif self.path == "/auth":
+            self.finish_login(form)
         elif self.path == "/logout":
-            self.redirect(form.get("next", "/"), [("Set-Cookie", "ab_phone=; Path=/; Max-Age=0")])
+            c = db()
+            try:
+                auth.end_session(c, self.session)
+            finally:
+                c.close()
+            self.redirect(form.get("next", "/"), [self.cookie("ab_session", "", 0)])
         elif self.path == "/submit":
-            ip = hashlib.sha256(self.client_address[0].encode()).hexdigest()[:12]
-            ok, msg = add_submission(form, CTX.phone, ip)
+            ip = hashlib.sha256(self.client_ip().encode()).hexdigest()[:12]
+            ok, msg = add_submission(form, CTX.email, ip)
             self.send(submit_page(msg, ok, {} if ok else form), 200 if ok else 400)
         elif self.path == "/admin":
-            self.send(admin_page(admin_action(form)))
+            self.send(admin_page(admin_action(form))) if self.admin_allowed() else self.denied()
         else:
             self.send(not_found(), 404)
 
@@ -945,11 +1036,17 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--demo", action="store_true", help="seed fake data for the last 14 days")
     ap.add_argument("--reset", action="store_true", help="delete local DB first")
+    ap.add_argument("--dev", action="store_true", help="show login links on the page; open /admin when ADMIN_EMAILS is unset")
     a = ap.parse_args()
+    SETTINGS["dev"] = a.dev
+    if not os.environ.get("BASE_URL"):
+        SETTINGS["base_url"] = f"http://127.0.0.1:{a.port}"
     if a.reset and os.path.exists(DB_PATH):
         os.remove(DB_PATH)
     init_db()
     if a.demo:
         seed_demo()
     print(f"http://127.0.0.1:{a.port}  (db: {DB_PATH})")
+    print(f"login links: {'emailed' if auth.smtp_configured() else ('shown on the page (--dev)' if a.dev else 'printed here (no SMTP)')}; "
+          f"moderators: {', '.join(sorted(ADMIN_EMAILS)) if ADMIN_EMAILS else ('anyone (--dev)' if a.dev else 'nobody - set ADMIN_EMAILS')}")
     ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
